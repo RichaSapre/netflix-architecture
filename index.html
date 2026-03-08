@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Netflix Streaming Architecture</title>
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --red: #E50914;
+    --red-dim: #8B0000;
+    --bg: #0a0a0a;
+    --surface: #111111;
+    --surface2: #1a1a1a;
+    --border: #2a2a2a;
+    --text: #f0f0f0;
+    --muted: #666;
+    --gold: #f5a623;
+    --teal: #00c9c9;
+    --green: #00e676;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'DM Sans', sans-serif;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* Scanline overlay */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background: repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 2px,
+      rgba(0,0,0,0.03) 2px,
+      rgba(0,0,0,0.03) 4px
+    );
+    pointer-events: none;
+    z-index: 1000;
+  }
+
+  header {
+    text-align: center;
+    padding: 48px 24px 24px;
+    position: relative;
+  }
+
+  header::after {
+    content: '';
+    display: block;
+    width: 60px;
+    height: 3px;
+    background: var(--red);
+    margin: 16px auto 0;
+  }
+
+  .brand {
+    font-family: 'Bebas Neue', sans-serif;
+    font-size: clamp(36px, 6vw, 72px);
+    letter-spacing: 4px;
+    color: var(--red);
+    text-shadow: 0 0 40px rgba(229,9,20,0.4);
+    line-height: 1;
+  }
+
+  .subtitle {
+    font-size: 13px;
+    color: var(--muted);
+    letter-spacing: 3px;
+    text-transform: uppercase;
+    margin-top: 8px;
+  }
+
+  .stage {
+    position: relative;
+    width: 100%;
+    max-width: 960px;
+    margin: 32px auto;
+    padding: 0 24px;
+  }
+
+  svg#arch {
+    width: 100%;
+    height: auto;
+    overflow: visible;
+  }
+
+  /* Node cards */
+  .node {
+    cursor: pointer;
+    transition: filter 0.2s;
+  }
+  .node:hover { filter: brightness(1.3); }
+  .node rect, .node ellipse, .node circle {
+    transition: all 0.25s;
+  }
+  .node.active rect,
+  .node.active ellipse,
+  .node.active circle {
+    filter: drop-shadow(0 0 12px currentColor);
+  }
+
+  /* Info panel */
+  .info-panel {
+    max-width: 960px;
+    margin: 0 auto 48px;
+    padding: 0 24px;
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 28px 32px;
+    min-height: 120px;
+    position: relative;
+    overflow: hidden;
+    transition: border-color 0.3s;
+  }
+
+  .card::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 2px;
+    background: var(--accent-color, var(--red));
+    transition: background 0.3s;
+  }
+
+  .card-title {
+    font-family: 'Bebas Neue', sans-serif;
+    font-size: 22px;
+    letter-spacing: 2px;
+    margin-bottom: 10px;
+    color: var(--accent-color, var(--red));
+    transition: color 0.3s;
+  }
+
+  .card-body {
+    font-size: 14px;
+    line-height: 1.7;
+    color: #bbb;
+    font-weight: 300;
+  }
+
+  .card-tag {
+    display: inline-block;
+    margin-top: 12px;
+    font-size: 10px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: var(--muted);
+    border: 1px solid var(--border);
+    padding: 3px 10px;
+    border-radius: 2px;
+  }
+
+  .default-msg {
+    text-align: center;
+    color: var(--muted);
+    font-size: 13px;
+    letter-spacing: 1px;
+    padding: 20px 0;
+  }
+  .default-msg span {
+    color: var(--red);
+    font-size: 20px;
+    display: block;
+    margin-bottom: 8px;
+  }
+
+  /* Legend */
+  .legend {
+    display: flex;
+    justify-content: center;
+    gap: 24px;
+    flex-wrap: wrap;
+    padding: 0 24px 40px;
+    max-width: 960px;
+    margin: 0 auto;
+  }
+
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--muted);
+    letter-spacing: 1px;
+    text-transform: uppercase;
+  }
+
+  .legend-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+  }
+
+  /* Animated pulse rings on SVG */
+  @keyframes pulse {
+    0% { r: 14; opacity: 0.8; }
+    100% { r: 28; opacity: 0; }
+  }
+
+  .pulse-ring {
+    animation: pulse 2s ease-out infinite;
+  }
+
+  /* Data flow dots */
+  @keyframes flow1 { 0%{opacity:0;offset-distance:0%} 10%{opacity:1} 90%{opacity:1} 100%{opacity:0;offset-distance:100%} }
+
+  .flow-dot {
+    r: 3;
+    fill: var(--red);
+    position: absolute;
+    offset-rotate: 0deg;
+    animation: flow1 2.5s linear infinite;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">Netflix Architecture</div>
+  <div class="subtitle">How 300 Million Streams Happen Simultaneously</div>
+</header>
+
+<div class="stage">
+  <svg id="arch" viewBox="0 0 900 520" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <!-- Glows -->
+      <filter id="glow-red">
+        <feGaussianBlur stdDeviation="3" result="blur"/>
+        <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+      </filter>
+      <filter id="glow-teal">
+        <feGaussianBlur stdDeviation="4" result="blur"/>
+        <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+      </filter>
+      <filter id="glow-gold">
+        <feGaussianBlur stdDeviation="3" result="blur"/>
+        <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+      </filter>
+
+      <!-- Arrow markers -->
+      <marker id="arrow-red" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L8,3 z" fill="#E50914" opacity="0.7"/>
+      </marker>
+      <marker id="arrow-teal" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L8,3 z" fill="#00c9c9" opacity="0.7"/>
+      </marker>
+      <marker id="arrow-gold" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L8,3 z" fill="#f5a623" opacity="0.7"/>
+      </marker>
+      <marker id="arrow-green" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L8,3 z" fill="#00e676" opacity="0.7"/>
+      </marker>
+
+      <!-- Grid pattern -->
+      <pattern id="grid" width="30" height="30" patternUnits="userSpaceOnUse">
+        <path d="M 30 0 L 0 0 0 30" fill="none" stroke="#1e1e1e" stroke-width="0.5"/>
+      </pattern>
+
+      <!-- Animated dash -->
+      <style>
+        .dash-red { stroke-dasharray: 6 4; animation: dashMove 1.2s linear infinite; }
+        .dash-teal { stroke-dasharray: 6 4; animation: dashMove 1.8s linear infinite; }
+        .dash-gold { stroke-dasharray: 6 4; animation: dashMove 2s linear infinite reverse; }
+        .dash-green { stroke-dasharray: 6 4; animation: dashMove 1.5s linear infinite; }
+        @keyframes dashMove { to { stroke-dashoffset: -20; } }
+        @keyframes breathe { 0%,100%{opacity:0.6} 50%{opacity:1} }
+        .breathe { animation: breathe 3s ease-in-out infinite; }
+        @keyframes orbit { from{transform-origin:450px 260px; transform:rotate(0deg)} to{transform-origin:450px 260px; transform:rotate(360deg)} }
+      </style>
+    </defs>
+
+    <!-- Background grid -->
+    <rect width="900" height="520" fill="url(#grid)"/>
+    <rect width="900" height="520" fill="url(#radial-fade)" opacity="0.4"/>
+
+    <!-- ── CONNECTION LINES ── -->
+
+    <!-- User → AWS Cloud -->
+    <line x1="150" y1="260" x2="290" y2="260" stroke="#E50914" stroke-width="1.5" marker-end="url(#arrow-red)" class="dash-red"/>
+
+    <!-- AWS Cloud → CDN (Open Connect) -->
+    <line x1="450" y1="175" x2="450" y2="120" stroke="#00c9c9" stroke-width="1.5" marker-end="url(#arrow-teal)" class="dash-teal"/>
+
+    <!-- AWS Cloud → Microservices -->
+    <line x1="610" y1="260" x2="700" y2="260" stroke="#f5a623" stroke-width="1.5" marker-end="url(#arrow-gold)" class="dash-gold"/>
+
+    <!-- CDN → User (video delivery) -->
+    <path d="M 390 95 Q 200 60 150 230" stroke="#00e676" stroke-width="2" fill="none" marker-end="url(#arrow-green)" class="dash-green"/>
+
+    <!-- Microservices → CDN pre-position -->
+    <path d="M 760 210 Q 760 80 510 90" stroke="#f5a623" stroke-width="1" fill="none" stroke-dasharray="4 6" opacity="0.5" marker-end="url(#arrow-gold)"/>
+
+    <!-- Adaptive Bitrate → User -->
+    <path d="M 450 345" stroke="#E50914" stroke-width="1" fill="none"/>
+    <line x1="450" y1="345" x2="150" y2="290" stroke="#E50914" stroke-width="1" stroke-dasharray="4 5" opacity="0.4" marker-end="url(#arrow-red)"/>
+
+
+    <!-- ── NODES ── -->
+
+    <!-- USER NODE -->
+    <g class="node" id="node-user" data-id="user" transform="translate(90,220)">
+      <circle cx="0" cy="0" r="48" fill="#111" stroke="#E50914" stroke-width="1.5"/>
+      <circle cx="0" cy="0" r="48" fill="none" stroke="#E50914" stroke-width="0.5" opacity="0.3" class="breathe"/>
+      <!-- pulse -->
+      <circle cx="0" cy="0" r="14" fill="none" stroke="#E50914" stroke-width="1.5" opacity="0.6">
+        <animate attributeName="r" from="14" to="56" dur="2.5s" repeatCount="indefinite"/>
+        <animate attributeName="opacity" from="0.6" to="0" dur="2.5s" repeatCount="indefinite"/>
+      </circle>
+      <!-- icon: person -->
+      <circle cx="0" cy="-14" r="10" fill="#E50914" opacity="0.9"/>
+      <path d="M-16,12 Q-16,-4 0,-4 Q16,-4 16,12 Z" fill="#E50914" opacity="0.9"/>
+      <text y="32" text-anchor="middle" font-family="Bebas Neue,sans-serif" font-size="11" fill="#E50914" letter-spacing="1">YOU</text>
+    </g>
+
+    <!-- AWS CLOUD / API GATEWAY -->
+    <g class="node" id="node-aws" data-id="aws" transform="translate(450,260)">
+      <rect x="-80" y="-55" width="160" height="110" rx="4" fill="#111" stroke="#E50914" stroke-width="1.5"/>
+      <rect x="-80" y="-55" width="160" height="110" rx="4" fill="#E50914" opacity="0.04"/>
+      <!-- Cloud icon -->
+      <path d="M-30,-20 Q-40,-38 -18,-40 Q-10,-55 10,-48 Q28,-58 36,-42 Q52,-40 48,-22 Q52,-8 38,-4 L-22,-4 Q-42,-4 -30,-20 Z" fill="#E50914" opacity="0.15" stroke="#E50914" stroke-width="1"/>
+      <path d="M-30,-20 Q-40,-38 -18,-40 Q-10,-55 10,-48 Q28,-58 36,-42 Q52,-40 48,-22 Q52,-8 38,-4 L-22,-4 Q-42,-4 -30,-20 Z" fill="none" stroke="#E50914" stroke-width="1.2" opacity="0.7"/>
+      <text y="28" text-anchor="middle" font-family="Bebas Neue,sans-serif" font-size="13" fill="#E50914" letter-spacing="2">AWS Cloud</text>
+      <text y="42" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="9" fill="#666" letter-spacing="1">API GATEWAY</text>
+    </g>
+
+    <!-- OPEN CONNECT CDN -->
+    <g class="node" id="node-cdn" data-id="cdn" transform="translate(450,85)">
+      <rect x="-95" y="-42" width="190" height="84" rx="4" fill="#0d1f1f" stroke="#00c9c9" stroke-width="1.5"/>
+      <rect x="-95" y="-42" width="190" height="84" rx="4" fill="#00c9c9" opacity="0.04"/>
+      <!-- Server rack icon -->
+      <rect x="-28" y="-22" width="56" height="10" rx="2" fill="none" stroke="#00c9c9" stroke-width="1" opacity="0.8"/>
+      <rect x="-28" y="-8" width="56" height="10" rx="2" fill="none" stroke="#00c9c9" stroke-width="1" opacity="0.6"/>
+      <rect x="-28" y="6" width="56" height="10" rx="2" fill="none" stroke="#00c9c9" stroke-width="1" opacity="0.4"/>
+      <circle cx="18" cy="-17" r="2.5" fill="#00c9c9" opacity="0.9"/>
+      <circle cx="18" cy="-3" r="2.5" fill="#00c9c9" opacity="0.7"/>
+      <circle cx="18" cy="11" r="2.5" fill="#00c9c9" opacity="0.5"/>
+      <text y="38" text-anchor="middle" font-family="Bebas Neue,sans-serif" font-size="13" fill="#00c9c9" letter-spacing="2">Open Connect CDN</text>
+    </g>
+
+    <!-- MICROSERVICES -->
+    <g class="node" id="node-micro" data-id="micro" transform="translate(760,260)">
+      <rect x="-75" y="-75" width="150" height="150" rx="4" fill="#1a1200" stroke="#f5a623" stroke-width="1.5"/>
+      <!-- hexagonal grid of services -->
+      <circle cx="-25" cy="-30" r="16" fill="none" stroke="#f5a623" stroke-width="1" opacity="0.7"/>
+      <text x="-25" y="-26" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="7" fill="#f5a623" opacity="0.8">REC</text>
+      <circle cx="25" cy="-30" r="16" fill="none" stroke="#f5a623" stroke-width="1" opacity="0.7"/>
+      <text x="25" y="-26" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="7" fill="#f5a623" opacity="0.8">AUTH</text>
+      <circle cx="-25" cy="10" r="16" fill="none" stroke="#f5a623" stroke-width="1" opacity="0.7"/>
+      <text x="-25" y="14" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="7" fill="#f5a623" opacity="0.8">BILL</text>
+      <circle cx="25" cy="10" r="16" fill="none" stroke="#f5a623" stroke-width="1" opacity="0.7"/>
+      <text x="25" y="14" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="7" fill="#f5a623" opacity="0.8">PLAY</text>
+      <text y="60" text-anchor="middle" font-family="Bebas Neue,sans-serif" font-size="13" fill="#f5a623" letter-spacing="2">Microservices</text>
+    </g>
+
+    <!-- ADAPTIVE BITRATE -->
+    <g class="node" id="node-abr" data-id="abr" transform="translate(450,390)">
+      <rect x="-90" y="-38" width="180" height="76" rx="4" fill="#0d0d0d" stroke="#E50914" stroke-width="1" stroke-dasharray="5 3"/>
+      <!-- signal bars -->
+      <rect x="-30" y="8" width="10" height="16" fill="#E50914" opacity="0.3"/>
+      <rect x="-16" y="0" width="10" height="24" fill="#E50914" opacity="0.5"/>
+      <rect x="-2" y="-10" width="10" height="34" fill="#E50914" opacity="0.7"/>
+      <rect x="12" y="-20" width="10" height="44" fill="#E50914" opacity="0.9"/>
+      <text y="-18" text-anchor="middle" font-family="Bebas Neue,sans-serif" font-size="12" fill="#E50914" letter-spacing="2" opacity="0.8">Adaptive Bitrate</text>
+    </g>
+
+    <!-- ISP SERVER (edge) -->
+    <g class="node" id="node-isp" data-id="isp" transform="translate(270,85)">
+      <rect x="-60" y="-32" width="120" height="64" rx="4" fill="#0a1a0a" stroke="#00e676" stroke-width="1.5"/>
+      <path d="M-20,-12 L0,-24 L20,-12 L20,12 L0,24 L-20,12 Z" fill="none" stroke="#00e676" stroke-width="1" opacity="0.7"/>
+      <text y="40" text-anchor="middle" font-family="Bebas Neue,sans-serif" font-size="11" fill="#00e676" letter-spacing="2">ISP Server</text>
+    </g>
+
+    <!-- Label: Video Stream (green arc) -->
+    <text x="215" y="50" font-family="DM Sans,sans-serif" font-size="9" fill="#00e676" opacity="0.7" letter-spacing="1">VIDEO STREAM</text>
+
+    <!-- Label: Request -->
+    <text x="195" y="250" font-family="DM Sans,sans-serif" font-size="9" fill="#E50914" opacity="0.7" letter-spacing="1">REQUEST</text>
+
+    <!-- Label: Pre-position -->
+    <text x="620" y="130" font-family="DM Sans,sans-serif" font-size="9" fill="#f5a623" opacity="0.5" letter-spacing="1">PRE-POSITION</text>
+  </svg>
+</div>
+
+<!-- Info Panel -->
+<div class="info-panel">
+  <div class="card" id="info-card">
+    <div class="default-msg">
+      <span>↑</span>
+      Click any component above to learn how it works
+    </div>
+  </div>
+</div>
+
+<!-- Legend -->
+<div class="legend">
+  <div class="legend-item"><div class="legend-dot" style="background:#E50914"></div> Request / Control Flow</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#00c9c9"></div> Content Delivery</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#f5a623"></div> Service Layer</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#00e676"></div> Video Stream</div>
+</div>
+
+<script>
+  const data = {
+    user: {
+      title: "You — The Viewer",
+      color: "#E50914",
+      tag: "End User",
+      body: "When you hit play, your device sends a request to Netflix's API Gateway hosted on AWS. That single tap triggers a chain of events across distributed systems — your location, device type, and network speed all influence what happens next."
+    },
+    aws: {
+      title: "AWS Cloud — The Brain",
+      color: "#E50914",
+      tag: "Infrastructure",
+      body: "Netflix runs almost entirely on Amazon Web Services. The API Gateway here acts as a traffic cop — it routes your request to the right services, handles authentication, and decides where your video should come from. If any region goes down, traffic automatically reroutes. No single point of failure."
+    },
+    cdn: {
+      title: "Open Connect — Netflix's Own CDN",
+      color: "#00c9c9",
+      tag: "Content Delivery Network",
+      body: "This is Netflix's secret weapon. Instead of relying on a third-party CDN, they built their own — hundreds of servers physically placed inside ISPs worldwide. Popular content is pushed to nearby servers before you even request it (usually overnight). When you press play, the video travels just a few miles to reach you. That's why it loads in under 2 seconds."
+    },
+    micro: {
+      title: "Microservices — The Specialists",
+      color: "#f5a623",
+      tag: "Service Architecture",
+      body: "Netflix doesn't run as one giant app — it's hundreds of tiny, independent services. Recommendations, billing, authentication, and playback each run separately. If the recommendations engine crashes, your stream keeps playing. Each service scales independently — on a Friday night, the playback service can handle 10x traffic without affecting anything else."
+    },
+    abr: {
+      title: "Adaptive Bitrate — The Invisible Quality Adjuster",
+      color: "#E50914",
+      tag: "Streaming Protocol",
+      body: "Your video is pre-encoded at multiple quality levels (240p all the way to 4K). Every few seconds, your Netflix player measures your network speed and silently switches between quality levels. Slow WiFi? It drops to 720p without buffering. Speed comes back? 4K resumes. You barely notice — which is the whole point."
+    },
+    isp: {
+      title: "ISP Edge Server — Your Nearest Neighbor",
+      color: "#00e676",
+      tag: "Edge Location",
+      body: "Netflix negotiates with Internet Service Providers to place Open Connect servers directly inside their networks. This means your video data might never even leave your city. It's the reason Netflix can serve HD video to millions of people at 8pm without clogging the broader internet."
+    }
+  };
+
+  const card = document.getElementById('info-card');
+  let activeNode = null;
+
+  document.querySelectorAll('.node').forEach(node => {
+    node.addEventListener('click', () => {
+      const id = node.dataset.id;
+      const info = data[id];
+      if (!info) return;
+
+      // Deactivate previous
+      if (activeNode) activeNode.classList.remove('active');
+      node.classList.add('active');
+      activeNode = node;
+
+      card.style.setProperty('--accent-color', info.color);
+      card.innerHTML = `
+        <div class="card-title">${info.title}</div>
+        <div class="card-body">${info.body}</div>
+        <div class="card-tag">${info.tag}</div>
+      `;
+
+      card.style.borderColor = info.color + '44';
+    });
+  });
+</script>
+</body>
+</html>
